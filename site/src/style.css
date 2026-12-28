@@ -20,8 +20,9 @@ h2 { font-size: 19px; margin: 0 0 4px; }
 h3 { font-size: 15px; margin: 0 0 8px; }
 p { margin: 0 0 10px; }
 .grid { display: grid; gap: 16px; }
-.two { grid-template-columns: 380px 1fr; }
-.cols2 { grid-template-columns: 1fr 1fr; }
+.grid > * { min-width: 0; }
+.two { grid-template-columns: 380px minmax(0, 1fr); }
+.cols2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .cols3 { grid-template-columns: repeat(3, 1fr); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13.5px; margin-bottom: 12px; }
@@ -45,7 +46,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .kpi span { color: var(--muted); font-size: 13px; }
 .bar { height: 10px; background: #eef1f5; border-radius: 99px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); }
-pre { background: #0b1220; color: #d1e3ff; padding: 14px; border-radius: 10px; overflow: auto; font-size: 12px; max-height: 360px; }
+pre { white-space: pre-wrap; word-break: break-all; background: #0b1220; color: #d1e3ff; padding: 14px; border-radius: 10px; overflow: auto; font-size: 12px; max-height: 360px; }
 details summary { cursor: pointer; font-weight: 600; margin: 8px 0; }
 .chart text { font-size: 11px; fill: var(--muted); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
