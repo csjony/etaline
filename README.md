@@ -21,7 +21,7 @@
 
 </div>
 
-> Portfolio project, built with AI-assisted engineering.. The city, its zones and every order are made up.
+> Portfolio project, built with AI-assisted engineering. The city, its zones and every order are made up.
 
 ![Etaline walkthrough: a prediction with its range, the model registry and gate, quantization numbers, a week of SLO burn, and the Pulumi stack](docs/walkthrough.gif)
 
