@@ -289,11 +289,15 @@ function chart(w: SloWeek) {
   const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Error budget spent over the week">
     ${pages.map((a) => `<rect x="${xs(a.start)}" y="${P / 2}" width="${Math.max(3, xs(a.end) - xs(a.start))}" height="${H - P * 1.5}" fill="#fda29b" opacity=".45"/>`).join("")}
-    ${[0, 0.25, 0.5, 0.75, 1].filter((t) => t <= max).map((t) => `<line x1="${P}" x2="${W - P}" y1="${y(t)}" y2="${y(t)}" stroke="#e3e7ee"/><text x="2" y="${y(t) + 4}">${t * 100}%</text>`).join("")}
+    ${ticks(max).map((t) => `<line x1="${P}" x2="${W - P}" y1="${y(t)}" y2="${y(t)}" stroke="#e3e7ee"/><text x="2" y="${y(t) + 4}">${Math.round(t * 100)}%</text>`).join("")}
     ${days.map((d, i) => `<text x="${P + (i + 0.5) * ((W - 2 * P) / 7) - 10}" y="${H - 8}">${d}</text>`).join("")}
     ${line(w.slos.availability!.budget_spent, "#0f766e")}
     ${line(w.slos.latency!.budget_spent, "#2563eb")}
   </svg>`;
+}
+function ticks(max: number) {
+  const step = max > 0.6 ? 0.25 : max > 0.25 ? 0.1 : 0.05;
+  return Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step);
 }
 function esc(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
