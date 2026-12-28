@@ -248,7 +248,7 @@ function slo() {
     <div class="grid cols2">
       <div class="card">
         <h3>Load test in CI</h3>
-        ${lt ? `<p class="small muted">The real API, started in CI with the champion model, then ${lt.requests.toLocaleString()} prediction requests at 16 at a time.</p>
+        ${lt ? `<p class="small muted">The real API, started in CI with the champion model, then ${lt.requests.toLocaleString()} prediction requests 8 at a time.</p>
         <table><tbody>
           <tr><td>Throughput</td><td class="num">${fmt(lt.rps, 0)} requests/s</td></tr>
           <tr><td>p50 / p95 / p99</td><td class="num">${fmt(lt.p50_ms, 1)} / ${fmt(lt.p95_ms, 1)} / ${fmt(lt.p99_ms, 1)} ms</td></tr>

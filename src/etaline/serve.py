@@ -157,11 +157,11 @@ def create_app(model_dir: Path | None = None) -> FastAPI:
         return ZONES
 
     @app.post("/predict")
-    def predict(order: Order) -> Prediction:
+    async def predict(order: Order) -> Prediction:
         return model.predict([order])[0]
 
     @app.post("/predict/batch")
-    def predict_batch(batch: Batch) -> list[Prediction]:
+    async def predict_batch(batch: Batch) -> list[Prediction]:
         return model.predict(batch.orders) if batch.orders else []
 
     @app.get("/metrics")

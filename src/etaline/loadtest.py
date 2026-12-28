@@ -26,7 +26,7 @@ class Result:
     rps: float
 
 
-async def run(url: str, n: int = 2000, concurrency: int = 16, threshold_s: float = 0.1) -> Result:
+async def run(url: str, n: int = 2000, concurrency: int = 8, threshold_s: float = 0.1) -> Result:
     rng = random.Random(1)
     lat: list[float] = []
     failures = 0
