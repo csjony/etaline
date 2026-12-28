@@ -1,0 +1,24 @@
+# Service level objectives for the prediction API. One file drives three things:
+# Prometheus recording and alerting rules (`etaline slo rules`), the Cloud Monitoring SLOs and
+# burn-rate alerts that Pulumi creates (infra/), and the load test's pass/fail bar.
+service: etaline-api
+window_days: 28
+slos:
+  - name: availability
+    description: Prediction requests that don't fail on our side.
+    objective: 0.995
+    good: 'sum(rate(etaline_requests_total{route=~"/predict.*",code!="5xx"}[{w}]))'
+    total: 'sum(rate(etaline_requests_total{route=~"/predict.*"}[{w}]))'
+  - name: latency
+    description: Prediction requests answered within 100 ms.
+    objective: 0.99
+    threshold_seconds: 0.1
+    good: 'sum(rate(etaline_request_duration_seconds_bucket{route=~"/predict.*",le="0.1"}[{w}]))'
+    total: 'sum(rate(etaline_request_duration_seconds_count{route=~"/predict.*"}[{w}]))'
+# Multi-window, multi-burn-rate alerts (Google SRE Workbook, chapter 5). A page fires when both the
+# long and the short window burn faster than the factor; the short window makes it stop quickly
+# once the problem is fixed.
+alerts:
+  - {severity: page, burn_rate: 14.4, long: 1h, short: 5m}     # 2% of the budget in an hour
+  - {severity: page, burn_rate: 6, long: 6h, short: 30m}       # 5% of the budget in six hours
+  - {severity: ticket, burn_rate: 1, long: 3d, short: 6h}      # on course to spend it all

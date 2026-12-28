@@ -1,0 +1,10 @@
+# What a new model version must show before it replaces the one in production.
+# Every field is checked by `etaline promote`; any failure keeps the current champion.
+absolute:
+  test_mae_max: 2.5              # minutes
+  beats_baseline_by_pct: 50      # vs. "the zone's 7-day average", the rule of thumb it replaces
+  int8_mae_increase_pct_max: 3   # quantization may cost at most 3% accuracy
+  int8_p99_ms_max: 5             # model time per request, well inside the API latency SLO
+  interval_coverage_min: 0.72    # the p10 to p90 range should hold about 80% of real deliveries
+relative:
+  test_mae_max_regression_pct: 2 # may not be more than 2% worse than the current champion

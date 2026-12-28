@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Etaline: delivery-time predictions you can ship</title>
+    <meta name="description" content="An MLflow-tracked, int8-quantized ONNX model behind SLOs, with BigQuery features and GCP infrastructure in Pulumi. Running in your browser." />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <div class="brand"><span class="logo">⏱</span> Etaline</div>
+        <p class="tag">Delivery-time predictions you can ship: features in BigQuery, models tracked and gated in MLflow, an int8 ONNX model served behind SLOs, infrastructure on GCP in Pulumi.</p>
+        <p class="note">Portfolio project with a made-up city and made-up orders. The model below is the real champion from the pipeline, running in your browser with onnxruntime-web.</p>
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="predict" aria-selected="true">Predict</button>
+          <button role="tab" data-tab="registry">Model registry</button>
+          <button role="tab" data-tab="quant">Quantization</button>
+          <button role="tab" data-tab="slo">SLOs</button>
+          <button role="tab" data-tab="infra">Infrastructure</button>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap" id="app"><p class="muted">Loading the model…</p></main>
+    <footer class="wrap muted small">Source and reviewer guide: <a href="https://github.com/csjony/etaline">github.com/csjony/etaline</a></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

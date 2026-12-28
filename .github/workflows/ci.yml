@@ -1,0 +1,74 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: mypy
+      - name: Tests (features SQL, training, gate, API, SLO math, Pulumi program with mocks)
+        run: pytest -q
+
+  pipeline:
+    name: train, gate, serve, load test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e .
+      - name: Train a challenger (BigQuery SQL run locally on DuckDB), quantize, register in MLflow
+        run: etaline generate && etaline train
+      - name: Promotion gate
+        run: etaline promote --markdown gate.md
+      - if: always()
+        run: cat gate.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Serve the champion and hold it to the SLOs under load
+        run: |
+          etaline pull
+          etaline serve --port 8080 > serve.log 2>&1 &
+          for i in $(seq 30); do curl -fs localhost:8080/readyz && break; sleep 1; done
+          etaline loadtest --url http://localhost:8080 --requests 3000 --json loadtest.json
+          curl -fs localhost:8080/metrics | grep etaline_requests_total
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pipeline-reports
+          path: |
+            gate-report.json
+            loadtest.json
+            serve.log
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Image builds its own champion and answers
+        run: |
+          docker build -t etaline .
+          docker run -d -p 8080:8080 --name api etaline
+          for i in $(seq 30); do curl -fs localhost:8080/readyz && break; sleep 1; done
+          curl -fs -X POST localhost:8080/predict -H 'content-type: application/json' \
+            -d '{"zone":"Harbour","distance_km":2.4,"prep_minutes":12,"items":2,"courier_load":1.5}' | tee out.json
+          grep -q range_minutes out.json
+      - if: failure()
+        run: docker logs api
+
+  rules:
+    name: prometheus rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e .
+      - run: etaline slo rules --out rules.yaml
+      - name: promtool accepts the generated rules
+        run: docker run --rm -v "$PWD:/w" --entrypoint promtool prom/prometheus:v3.5.0 check rules /w/rules.yaml

@@ -1,0 +1,7 @@
+# Example stack settings. Replace the project with your own before `pulumi up`.
+config:
+  gcp:project: etaline-demo-project
+  gcp:region: europe-west1
+  etaline:image: europe-west1-docker.pkg.dev/etaline-demo-project/etaline/api:latest
+  etaline:public: "true"
+  etaline:alertEmail: oncall@example.com

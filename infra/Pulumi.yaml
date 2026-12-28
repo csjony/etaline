@@ -1,0 +1,7 @@
+name: etaline
+runtime:
+  name: python
+  options:
+    toolchain: pip
+    virtualenv: ../.venv
+description: GCP for Etaline - BigQuery features, Cloud Run serving, a scheduled retraining job, SLOs and burn-rate alerts.
