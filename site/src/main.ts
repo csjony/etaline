@@ -68,7 +68,7 @@ function predict() {
         <div class="big" id="mins">…</div>
         <div class="range" id="range"></div>
         <div class="eta" id="eta"></div>
-        <p class="muted small" style="margin-top:12px">The range is the model's own error on recent orders it never trained on (10th to 90th percentile), so about 4 in 5 deliveries land inside it.</p>
+        <p class="muted small" style="margin-top:12px">The range is the model's own error on recent orders it never trained on (10th to 90th percentile), so about three in four deliveries land inside it.</p>
       </div>
       <div class="card res">
         <h3>What the model saw</h3>
@@ -102,12 +102,12 @@ function predict() {
     $("#mins").textContent = `${Math.round(m)} min`;
     $("#range").textContent = `usually ${low} to ${high} min`;
     const at = new Date(2026, 0, 1, Math.floor(hour), (hour % 1) * 60);
-    const t = (mins: number) => new Date(at.getTime() + mins * 60000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    $("#eta").innerHTML = `Placed at ${t(0)}, arriving around <b>${t(m)}</b> (${t(low)} to ${t(high)})`;
+    const t = (mins: number) => new Date(at.getTime() + mins * 60000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+    $("#eta").innerHTML = `Placed at ${t(0)}, arriving around <b>${t(Math.round(m))}</b> (${t(low)} to ${t(high)})`;
     $("#seen").innerHTML = `
       <span class="chip">zone_avg_minutes_7d = ${raw.zone_avg_minutes_7d.toFixed(1)}</span>
       <span class="chip">zone_orders_last_hour = ${raw.zone_orders_last_hour.toFixed(1)}</span>
-      <p class="muted" style="margin-top:6px">Looked up from the zone profile that <code>sql/zone_profile.sql</code> builds in BigQuery and ships with the model, exactly as the API does. The other ${demo.features.length - 2} inputs come from the order.</p>`;
+      <p class="muted" style="margin-top:6px">Looked up from the zone profile that <code>sql/zone_profile.sql</code> builds in BigQuery and ships with the model, exactly as the API does. The other ${demo.features.length - 2} inputs are worked out from the order.</p>`;
     $("#cmp").innerHTML = `fp32 says <b>${b!.toFixed(2)}</b> min, int8 says <b>${a!.toFixed(2)}</b> min: a difference of ${Math.abs(a! - b!).toFixed(3)} min, from a model half the size.`;
     $("#curl").textContent = `curl -X POST $ETALINE_URL/predict -H 'content-type: application/json' -d '${JSON.stringify({
       zone, distance_km: raw.distance_km, prep_minutes: raw.prep_minutes, items: raw.items, raining: !!raw.raining, courier_load: raw.courier_load,
@@ -136,8 +136,8 @@ function registry() {
             <td class="num">${fmt(m.test_mae!)} min</td>
             <td class="num">${pct(m.test_within_5min!)}</td>
             <td class="num">${Math.round(100 * (1 - m.test_mae! / m.baseline_test_mae!))}% better</td>
-            <td class="num">${fmt(m.int8_mae_increase_pct!)}%</td>
-            <td>${v.gate.passed ? '<span class="pill ok">passed</span>' : `<span class="pill bad">blocked</span><div class="small" style="margin-top:4px">${failed.map((c) => `${c.name}: ${fmt(c.value)} > ${c.limit}`).join("<br>")}</div>`}</td>
+            <td class="num" title="How much error int8 adds; below zero, it came out slightly better">${fmt(m.int8_mae_increase_pct!)}%</td>
+            <td>${v.gate.passed ? '<span class="pill ok">passed</span>' : `<span class="pill bad">blocked</span><div class="small" style="margin-top:4px">${failed.map((c) => (c.name === "no regression vs champion" ? `${fmt(c.value)}% worse than the champion; the limit is ${c.limit}%` : `${c.name}: ${fmt(c.value)}, limit ${c.limit}`)).join("<br>")}</div>`}</td>
           </tr>`;
         }).join("")}</tbody>
       </table>
