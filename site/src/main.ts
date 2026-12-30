@@ -1,5 +1,6 @@
 import "./style.css";
-import { lookup, vector, type ZoneHour } from "./features";
+import { lookup, vector, type Row, type ZoneHour } from "./features";
+import { drawCity, type Trip } from "./city";
 import { Model } from "./model";
 
 interface Check { name: string; value: number; limit: number; ok: boolean; detail: string }
@@ -17,6 +18,7 @@ interface Demo {
   features: string[]; zones: string[]; zone_profile: ZoneHour[]; interval: [number, number];
   champion: number; registry: Version[]; slo: SloWeek; infra: { type: string; name: string }[];
   gate: { absolute: Record<string, number>; relative: Record<string, number> };
+  first: { row: Row; int8: number; fp32: number };
   loadtest?: { requests: number; rps: number; p50_ms: number; p95_ms: number; p99_ms: number; failures: number; within_threshold: number };
 }
 
@@ -26,94 +28,125 @@ const $ = <T extends HTMLElement>(sel: string) => app.querySelector<T>(sel)!;
 const fmt = (n: number, d = 2) => n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
 const pct = (n: number, d = 1) => `${(n * 100).toFixed(d)}%`;
 
-const [demo, int8, fp32] = await Promise.all([
-  fetch(`${base}demo.json`).then((r) => r.json() as Promise<Demo>),
-  Model.load(`${base}model.int8.onnx`),
-  Model.load(`${base}model.onnx`),
-]);
+// The page and its first answer need only this file; the model (a 15 MB runtime) loads behind them.
+const demo = (await (await fetch(`${base}demo.json`)).json()) as Demo;
+const models = Promise.all([Model.load(`${base}model.int8.onnx`), Model.load(`${base}model.onnx`)]);
 const champ = demo.registry.find((v) => v.version === demo.champion)!;
 const M = champ.metrics;
 
 const tabs: Record<string, () => void> = { predict, registry, quant, slo, infra };
-document.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((b) =>
-  b.addEventListener("click", () => show(b.dataset.tab!)),
-);
+const buttons = [...document.querySelectorAll<HTMLButtonElement>(".tabs button")];
+for (const [i, b] of buttons.entries()) {
+  b.addEventListener("click", () => show(b.dataset.tab!));
+  b.addEventListener("keydown", (e) => {
+    const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : -1;
+    if (e.key.startsWith("Arrow") && buttons[to]) { buttons[to].focus(); show(buttons[to].dataset.tab!); }
+  });
+}
 function show(tab: string) {
-  document.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((b) =>
-    b.setAttribute("aria-selected", String(b.dataset.tab === tab)),
-  );
+  for (const b of buttons) {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on) app.setAttribute("aria-labelledby", b.id);
+  }
   history.replaceState(null, "", `#${tab}`);
+  app.className = tab === "predict" ? "trip" : "wrap";
   tabs[tab]!();
+  scrollTo(0, 0);
 }
 show(location.hash.slice(1) in tabs ? location.hash.slice(1) : "predict");
 
-// ---------------------------------------------------------------- Predict
+// ---------------------------------------------------------------- Delivery map
 function predict() {
+  const first = demo.first.row;
   app.innerHTML = `
-  <div class="grid two">
-    <form class="card" id="f">
-      <h3>An order</h3>
-      <label class="f">Zone <select name="zone">${demo.zones.map((z) => `<option${z === "Harbour" ? " selected" : ""}>${z}</option>`).join("")}</select></label>
-      <label class="f">Distance <span class="v" id="v-distance"></span><input type="range" name="distance" min="0.3" max="12" step="0.1" value="2.4"></label>
-      <label class="f">Restaurant's prep estimate <span class="v" id="v-prep"></span><input type="range" name="prep" min="4" max="40" step="1" value="12"></label>
-      <label class="f">Items <input type="number" name="items" min="1" max="12" value="2"></label>
-      <label class="f">Active orders per courier in the zone <span class="v" id="v-load"></span><input type="range" name="load" min="0.5" max="6" step="0.1" value="1.6"></label>
-      <label class="f">Placed at <select name="hour">${Array.from({ length: 14 }, (_, i) => i + 10).map((h) => `<option value="${h}.5"${h === 19 ? " selected" : ""}>${h}:30</option>`).join("")}</select></label>
-      <label class="toggle"><input type="checkbox" name="rain"> Raining</label>
-      <label class="toggle"><input type="checkbox" name="weekend"> Weekend</label>
-    </form>
-    <div class="grid">
-      <div class="card">
-        <div class="muted small">Estimated delivery time</div>
-        <div class="big" id="mins">…</div>
-        <div class="range" id="range"></div>
-        <div class="eta" id="eta"></div>
-        <p class="muted small" style="margin-top:12px">The range is the model's own error on recent orders it never trained on (10th to 90th percentile), so about three in four deliveries land inside it.</p>
-      </div>
-      <div class="card res">
-        <h3>What the model saw</h3>
-        <div id="seen" class="small"></div>
-        <div class="t">fp32 vs int8, same input</div>
-        <div id="cmp" class="small"></div>
-        <div class="t">The same call against the API</div>
-        <pre id="curl"></pre>
-      </div>
+  <section class="map" aria-label="Map of the made-up city"><svg id="city"></svg><p class="hint">Drag the kitchen or the door</p></section>
+  <section class="sheet">
+    <h1>How long will this delivery take?</h1>
+    <div class="answer" aria-live="polite">
+      <div class="big" id="mins"></div>
+      <div><div class="range" id="range"></div><div class="eta" id="eta"></div></div>
     </div>
-  </div>`;
+    <form id="f">
+      <p class="where" id="where"></p>
+      <label class="f"><span>Kitchen needs</span><output id="v-prep"></output><input type="range" name="prep" min="4" max="40" step="1" value="${first.prep_minutes}"></label>
+      <label class="f"><span>Orders waiting per courier nearby</span><output id="v-load"></output><input type="range" name="load" min="0.5" max="6" step="0.1" value="${first.courier_load}"></label>
+      <label class="f"><span>Ordered at</span><output id="v-hour"></output><input type="range" name="hour" min="10" max="23" step="0.5" value="${first.hour_of_day}"></label>
+      <div class="toggles">
+        <label class="toggle"><input type="checkbox" name="rain"><span>Raining</span></label>
+        <label class="toggle"><input type="checkbox" name="weekend"><span>Weekend</span></label>
+        <label class="count"><span>Items</span> <input type="number" name="items" min="1" max="12" value="${first.items}"></label>
+      </div>
+    </form>
+    <div class="sooner"><h2>What would get it there sooner</h2><ul id="sooner"><li class="muted">Working it out…</li></ul></div>
+    <details class="seen"><summary>What the model saw, and the same call to the API</summary>
+      <div id="seen" class="small"></div>
+      <p id="cmp" class="small"></p>
+      <pre id="curl" tabindex="0"></pre>
+    </details>
+    <p class="fine">A made-up city with made-up orders. The model is real: the one the pipeline trained and let through its gate, running in your browser.</p>
+  </section>`;
   const form = $<HTMLFormElement>("#f");
-  const run = async () => {
+  let trip: Trip = { zone: first.zone, km: first.distance_km };
+  let turn = 0;
+  const clock = (h: number, mins = 0) => { const t = Math.round(h * 60 + mins) % 1440; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+  const read = (): Row => {
     const d = new FormData(form);
-    const zone = String(d.get("zone"));
     const hour = Number(d.get("hour"));
-    const raw = {
-      zone, distance_km: Number(d.get("distance")), prep_minutes: Number(d.get("prep")), items: Number(d.get("items")),
+    return {
+      zone: trip.zone, distance_km: trip.km, prep_minutes: Number(d.get("prep")), items: Math.min(12, Math.max(1, Number(d.get("items")) || 1)),
       raining: d.get("rain") ? 1 : 0, courier_load: Number(d.get("load")), weekend: d.get("weekend") ? 1 : 0, hour_of_day: hour,
-      ...lookup(demo.zone_profile, zone, hour),
+      ...lookup(demo.zone_profile, trip.zone, hour),
     };
-    $("#v-distance").textContent = `${raw.distance_km.toFixed(1)} km`;
-    $("#v-prep").textContent = `${raw.prep_minutes} min`;
-    $("#v-load").textContent = raw.courier_load.toFixed(1);
-    const v = vector(raw, demo.zones);
-    const [[a], [b]] = await Promise.all([int8.predict([v]), fp32.predict([v])]);
-    const m = Math.max(a!, 5);
+  };
+  const answer = (row: Row, a: number, b: number) => {
+    const m = Math.max(a, 5);
     const [lo, hi] = demo.interval;
-    const low = Math.max(Math.round(m + lo), 3);
-    const high = Math.round(m + hi);
-    $("#mins").textContent = `${Math.round(m)} min`;
-    $("#range").textContent = `usually ${low} to ${high} min`;
-    const at = new Date(2026, 0, 1, Math.floor(hour), (hour % 1) * 60);
-    const t = (mins: number) => new Date(at.getTime() + mins * 60000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
-    $("#eta").innerHTML = `Placed at ${t(0)}, arriving around <b>${t(Math.round(m))}</b> (${t(low)} to ${t(high)})`;
-    $("#seen").innerHTML = `
-      <span class="chip">zone_avg_minutes_7d = ${raw.zone_avg_minutes_7d.toFixed(1)}</span>
-      <span class="chip">zone_orders_last_hour = ${raw.zone_orders_last_hour.toFixed(1)}</span>
-      <p class="muted" style="margin-top:6px">Looked up from the zone profile that <code>sql/zone_profile.sql</code> builds in BigQuery and ships with the model, exactly as the API does. The other ${demo.features.length - 2} inputs are worked out from the order.</p>`;
-    $("#cmp").innerHTML = `fp32 says <b>${b!.toFixed(2)}</b> min, int8 says <b>${a!.toFixed(2)}</b> min: a difference of ${Math.abs(a! - b!).toFixed(3)} min, from a model half the size.`;
+    const low = Math.max(Math.round(m + lo), 3), high = Math.round(m + hi);
+    $("#mins").innerHTML = `${Math.round(m)}<small> min</small>`;
+    $("#range").textContent = `Promise ${low} to ${high} min`;
+    $("#eta").textContent = `Ordered ${clock(row.hour_of_day)}, at the door about ${clock(row.hour_of_day, Math.round(m))}`;
+    $("#seen").innerHTML = `<p>From the order: ${demo.features.length - 2} numbers. Looked up, as the API does, from what <code>sql/zone_profile.sql</code> builds in BigQuery: deliveries to ${row.zone} took <b>${row.zone_avg_minutes_7d.toFixed(1)} min</b> on average over the last 7 days, and it gets about <b>${Math.round(row.zone_orders_last_hour)} orders</b> an hour at this time.</p>`;
+    $("#cmp").innerHTML = `The full-size model says ${b.toFixed(2)} min and the int8 one, half the size, says ${a.toFixed(2)}. The promise covers the model's own error on orders it never trained on: about three in four land inside it.`;
     $("#curl").textContent = `curl -X POST $ETALINE_URL/predict -H 'content-type: application/json' -d '${JSON.stringify({
-      zone, distance_km: raw.distance_km, prep_minutes: raw.prep_minutes, items: raw.items, raining: !!raw.raining, courier_load: raw.courier_load,
+      zone: row.zone, distance_km: row.distance_km, prep_minutes: row.prep_minutes, items: row.items, raining: !!row.raining, courier_load: row.courier_load,
     })}'`;
   };
+  /** The same order with one thing changed, asked of the same model. */
+  const changes = (row: Row): [string, Row][] => {
+    const all: [string, Row][] = [];
+    if (row.prep_minutes >= 9) all.push(["A kitchen 5 minutes quicker", { ...row, prep_minutes: row.prep_minutes - 5 }]);
+    if (row.courier_load > 1) all.push(["Twice the couriers nearby", { ...row, courier_load: Math.max(0.5, row.courier_load / 2) }]);
+    if (row.raining) all.push(["Dry weather", { ...row, raining: 0 }]);
+    if (row.distance_km > 1.2) all.push(["A kitchen 1 km closer", { ...row, distance_km: Math.max(0.3, row.distance_km - 1) }]);
+    return all;
+  };
+  const run = async () => {
+    const row = read();
+    const mine = ++turn;
+    $("#v-prep").textContent = `${row.prep_minutes} min`;
+    $("#v-load").textContent = row.courier_load.toFixed(1);
+    $("#v-hour").textContent = clock(row.hour_of_day);
+    $("#where").innerHTML = `<b>${row.distance_km.toFixed(1)} km</b> to <b>${row.zone}</b>`;
+    map.rain(!!row.raining);
+    const [int8, fp32] = await models;
+    const what = changes(row);
+    const a = await int8.predict([row, ...what.map(([, r]) => r)].map((r) => vector(r, demo.zones)));
+    const b = await fp32.predict([vector(row, demo.zones)]);
+    if (mine !== turn || !form.isConnected) return;
+    answer(row, a[0]!, b[0]!);
+    const saved = what.map(([name], i) => [name, a[0]! - a[i + 1]!] as const).filter(([, s]) => s >= 0.5).sort((x, y) => y[1] - x[1]);
+    const most = saved[0]?.[1] ?? 1;
+    $("#sooner").innerHTML = saved.map(([name, s]) => `<li><span>${name}</span><b>${Math.round(s)} min</b><i style="width:${(100 * s) / most}%"></i></li>`).join("") || `<li class="muted">Nothing much: this is about as quick as it gets.</li>`;
+    app.dataset.model = "ready";
+  };
+  // Kitchen in the Old Town, door by the harbour, 2.4 km apart by street.
+  const map = drawCity(document.querySelector<SVGSVGElement>("#city")!, { kitchen: [540, 510], door: [450, 660] }, (t) => { trip = t; run(); });
+  answer(first, demo.first.int8, demo.first.fp32);
   form.addEventListener("input", run);
+  form.addEventListener("submit", (e) => e.preventDefault());
   run();
 }
 
@@ -123,40 +156,40 @@ function registry() {
   app.innerHTML = `
   <div class="grid">
     <div class="card">
-      <h2>Every model is a tracked MLflow run; only one that passes the gate becomes the champion</h2>
-      <p class="muted">Three challengers from the same pipeline, in order. Each was trained on BigQuery features, exported to ONNX, quantized, logged to MLflow with its metrics and artifacts, registered under <span class="chip">etaline-eta</span> with the alias <span class="chip">challenger</span>, and then checked by <span class="chip">etaline promote</span>. Passing moves the <span class="chip">champion</span> alias, which is what the API serves.</p>
-      <table>
-        <thead><tr><th>Version</th><th>Change</th><th class="num">Test MAE</th><th class="num">Within 5 min</th><th class="num">vs rule of thumb</th><th class="num">int8 cost</th><th>Gate</th></tr></thead>
+      <h1>A new model ships only if it beats the one in service</h1>
+      <p class="muted">Three challengers, in order. Each is a tracked MLflow run: trained on BigQuery features, exported to ONNX, quantized, registered under <span class="chip">etaline-eta</span> with the alias <span class="chip">challenger</span>, and then checked by <span class="chip">etaline promote</span>. Passing moves the <span class="chip">champion</span> alias, which is what the API serves.</p>
+      <div class="scroll" tabindex="0"><table>
+        <thead><tr><th>Version</th><th>Gate</th><th>Change</th><th class="num">Test MAE</th><th class="num">Within 5 min</th><th class="num">vs rule of thumb</th><th class="num">int8 cost</th></tr></thead>
         <tbody>${demo.registry.map((v) => {
           const m = v.metrics;
           const failed = v.gate.checks.filter((c) => !c.ok);
           return `<tr>
             <td><b>v${v.version}</b> ${v.version === demo.champion ? '<span class="pill ok">champion</span>' : ""}<div class="muted small">MLP ${v.hidden} · run ${v.run_id.slice(0, 8)}</div></td>
+            <td>${v.gate.passed ? '<span class="pill ok">passed</span>' : `<span class="pill bad">blocked</span><div class="small" style="margin-top:4px">${failed.map((c) => (c.name === "no regression vs champion" ? `${fmt(c.value)}% worse than the champion; the limit is ${c.limit}%` : `${c.name}: ${fmt(c.value)}, limit ${c.limit}`)).join("<br>")}</div>`}</td>
             <td>${v.label}</td>
             <td class="num">${fmt(m.test_mae!)} min</td>
             <td class="num">${pct(m.test_within_5min!)}</td>
             <td class="num">${Math.round(100 * (1 - m.test_mae! / m.baseline_test_mae!))}% better</td>
             <td class="num" title="How much error int8 adds; below zero, it came out slightly better">${fmt(m.int8_mae_increase_pct!)}%</td>
-            <td>${v.gate.passed ? '<span class="pill ok">passed</span>' : `<span class="pill bad">blocked</span><div class="small" style="margin-top:4px">${failed.map((c) => (c.name === "no regression vs champion" ? `${fmt(c.value)}% worse than the champion; the limit is ${c.limit}%` : `${c.name}: ${fmt(c.value)}, limit ${c.limit}`)).join("<br>")}</div>`}</td>
           </tr>`;
         }).join("")}</tbody>
-      </table>
+      </table></div>
       <p class="small muted" style="margin-top:10px">v3 was a quicker retrain. It still beats the rule of thumb easily, but it is more than ${g.relative.test_mae_max_regression_pct}% worse than v2, so v2 stays in production.</p>
     </div>
     <div class="grid cols2">
       <div class="card">
-        <h3>The gate (config/gate.yaml)</h3>
-        <table><tbody>
+        <h2>The gate (config/gate.yaml)</h2>
+        <div class="scroll" tabindex="0"><table><tbody>
           <tr><td>Test MAE at most</td><td class="num">${g.absolute.test_mae_max} min</td></tr>
           <tr><td>Beats "the zone's 7-day average" by at least</td><td class="num">${g.absolute.beats_baseline_by_pct}%</td></tr>
           <tr><td>int8 may cost at most</td><td class="num">${g.absolute.int8_mae_increase_pct_max}% MAE</td></tr>
           <tr><td>int8 model time p99 under</td><td class="num">${g.absolute.int8_p99_ms_max} ms</td></tr>
           <tr><td>Range holds at least</td><td class="num">${pct(g.absolute.interval_coverage_min!, 0)} of orders</td></tr>
           <tr><td>No worse than the champion by more than</td><td class="num">${g.relative.test_mae_max_regression_pct}%</td></tr>
-        </tbody></table>
+        </tbody></table></div>
       </div>
       <div class="card">
-        <h3>Champion v${champ.version} in numbers</h3>
+        <h2>Champion v${champ.version} in numbers</h2>
         <div class="grid cols2">
           <div class="kpi"><b>${fmt(M.test_mae!)} min</b><span>mean error on the last 15% of orders</span></div>
           <div class="kpi"><b>${fmt(M.baseline_test_mae!)} min</b><span>the rule of thumb it replaces</span></div>
@@ -180,22 +213,23 @@ function quant() {
   app.innerHTML = `
   <div class="grid">
     <div class="card">
-      <h2>int8 halves the model and keeps its accuracy</h2>
+      <h1>Half the size, same accuracy</h1>
       <p class="muted">The trained network is exported to ONNX, then quantized with onnxruntime's dynamic quantization: weights stored as 8-bit integers, activations quantized on the fly. The gate measures what that costs instead of assuming it's free. Measured by the pipeline on CPU, one request at a time:</p>
-      <table><thead><tr><th></th><th class="num">fp32 ONNX</th><th class="num">int8 ONNX (served)</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td></tr>`).join("")}</tbody></table>
+      <div class="scroll" tabindex="0"><table><thead><tr><th>Measure</th><th class="num">fp32 ONNX</th><th class="num">int8 ONNX (served)</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td></tr>`).join("")}</tbody></table></div>
       <p class="small muted" style="margin-top:10px">Honest reading: on a network this small, int8 doesn't make one request faster (quantizing activations costs about what the integer matrix multiplies save). What it buys is half the size, which matters for cold starts and for shipping to the edge, as this page does. The win in speed shows up on larger models and batches.</p>
     </div>
     <div class="card">
-      <h3>Run it yourself, in this browser</h3>
+      <h2>Run it yourself, in this browser</h2>
       <p class="muted small">Scores 2,000 random orders with each model in onnxruntime-web (WebAssembly, one thread).</p>
-      <button id="bench" class="pill" style="border:0;cursor:pointer;font-size:14px;padding:8px 14px">Run the benchmark</button>
+      <button id="bench" class="go">Run the benchmark</button>
       <div id="bout" style="margin-top:12px"></div>
     </div>
   </div>`;
   $("#bench").addEventListener("click", async () => {
     const out = $("#bout");
     out.textContent = "Running…";
+    const [int8, fp32] = await models;
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
     const rows = Array.from({ length: 2000 }, () => {
       const zone = demo.zones[Math.floor(Math.random() * demo.zones.length)]!;
@@ -213,10 +247,10 @@ function quant() {
     const b = await time(int8);
     let diff = 0;
     for (let i = 0; i < rows.length; i++) diff += Math.abs(a.y[i]! - b.y[i]!);
-    out.innerHTML = `<table><tbody>
+    out.innerHTML = `<div class="scroll" tabindex="0"><table><tbody>
       <tr><td>fp32</td><td class="num">${fmt(a.t, 0)} ms for 2,000 orders</td></tr>
       <tr><td>int8</td><td class="num">${fmt(b.t, 0)} ms for 2,000 orders</td></tr>
-      <tr><td>Average difference between the two</td><td class="num">${fmt(diff / rows.length, 3)} min</td></tr></tbody></table>`;
+      <tr><td>Average difference between the two</td><td class="num">${fmt(diff / rows.length, 3)} min</td></tr></tbody></table></div>`;
   });
 }
 
@@ -227,11 +261,11 @@ function slo() {
   app.innerHTML = `
   <div class="grid">
     <div class="card">
-      <h2>Two SLOs, one week, two incidents</h2>
+      <h1>One week, two incidents, and when somebody gets paged</h1>
       <p class="muted">The API exports request counts and a latency histogram to Prometheus. <span class="chip">config/slo.yaml</span> turns them into two objectives over 28 days, and into multi-window burn-rate alerts (Google SRE Workbook): page when the error budget burns 14.4x too fast over 1 hour and still over 5 minutes, or 6x over 6 hours; open a ticket at 1x over 3 days. Below is a simulated week of traffic replayed through the same alert logic the tests check.</p>
       <div class="grid cols2">${Object.entries(w.slos).map(([name, s]) => `
         <div class="card" style="padding:14px">
-          <h3>${name[0]!.toUpperCase() + name.slice(1)}: ${pct(s.objective, 1)}</h3>
+          <h2>${name[0]!.toUpperCase() + name.slice(1)}: ${pct(s.objective, 1)}</h2>
           <p class="small muted">${s.description}</p>
           <div class="row small"><span>Budget spent this week</span><b style="margin-left:auto">${pct(s.budget_spent.at(-1)!, 0)} of 28 days' budget</b></div>
           <div class="bar"><i style="width:${Math.min(100, s.budget_spent.at(-1)! * 100)}%"></i></div>
@@ -240,23 +274,23 @@ function slo() {
       </div>
     </div>
     <div class="card">
-      <h3>Error budget spent over the week</h3>
-      <div class="legend"><span><i style="background:#0f766e"></i>availability</span><span><i style="background:#2563eb"></i>latency</span><span><i style="background:#fda29b;height:10px"></i>a page is firing</span></div>
-      ${chart(w)}
+      <h2>Error budget spent over the week</h2>
+      <div class="legend"><span><i style="background:#0b7a4b"></i>availability</span><span><i style="background:#d43a1c"></i>latency</span><span><i style="background:#fda29b;height:10px"></i>a page is firing</span></div>
+      <div class="scroll wide" tabindex="0">${chart(w)}</div>
       <ul class="small">${w.events.map((e) => `<li><b>${when(e.at, w.step_seconds)}</b>: ${e.what}</li>`).join("")}</ul>
     </div>
     <div class="grid cols2">
       <div class="card">
-        <h3>Load test in CI</h3>
+        <h2>Load test in CI</h2>
         ${lt ? `<p class="small muted">The real API, started in CI with the champion model, then ${lt.requests.toLocaleString()} prediction requests 8 at a time.</p>
-        <table><tbody>
+        <div class="scroll" tabindex="0"><table><tbody>
           <tr><td>Throughput</td><td class="num">${fmt(lt.rps, 0)} requests/s</td></tr>
           <tr><td>p50 / p95 / p99</td><td class="num">${fmt(lt.p50_ms, 1)} / ${fmt(lt.p95_ms, 1)} / ${fmt(lt.p99_ms, 1)} ms</td></tr>
           <tr><td>Within 100 ms</td><td class="num">${pct(lt.within_threshold, 2)} (objective 99%)</td></tr>
-          <tr><td>Failures</td><td class="num">${lt.failures}</td></tr></tbody></table>` : `<p class="small muted">Runs in CI against the real API; numbers appear here after a build.</p>`}
+          <tr><td>Failures</td><td class="num">${lt.failures}</td></tr></tbody></table></div>` : `<p class="small muted">Runs in CI against the real API; numbers appear here after a build.</p>`}
       </div>
       <div class="card">
-        <h3>Generated Prometheus rules</h3>
+        <h2>Generated Prometheus rules</h2>
         <p class="small muted"><span class="chip">etaline slo rules</span> writes these from the same file. Pulumi creates the matching Cloud Monitoring SLOs and alert policies.</p>
         <details><summary>Show rules.yaml</summary><pre>${esc(w.rules)}</pre></details>
       </div>
@@ -291,8 +325,8 @@ function chart(w: SloWeek) {
     ${pages.map((a) => `<rect x="${xs(a.start)}" y="${P / 2}" width="${Math.max(3, xs(a.end) - xs(a.start))}" height="${H - P * 1.5}" fill="#fda29b" opacity=".45"/>`).join("")}
     ${ticks(max).map((t) => `<line x1="${P}" x2="${W - P}" y1="${y(t)}" y2="${y(t)}" stroke="#e3e7ee"/><text x="2" y="${y(t) + 4}">${Math.round(t * 100)}%</text>`).join("")}
     ${days.map((d, i) => `<text x="${P + (i + 0.5) * ((W - 2 * P) / 7) - 10}" y="${H - 8}">${d}</text>`).join("")}
-    ${line(w.slos.availability!.budget_spent, "#0f766e")}
-    ${line(w.slos.latency!.budget_spent, "#2563eb")}
+    ${line(w.slos.availability!.budget_spent, "#0b7a4b")}
+    ${line(w.slos.latency!.budget_spent, "#d43a1c")}
   </svg>`;
 }
 function ticks(max: number) {
@@ -310,7 +344,7 @@ function infra() {
   app.innerHTML = `
   <div class="grid">
     <div class="card">
-      <h2>GCP, defined in Pulumi (Python)</h2>
+      <h1>The whole cloud setup, in one Pulumi program</h1>
       <p class="muted">One program, <span class="chip">infra/etaline_infra.py</span>, defines everything the system needs. It reads the same <span class="chip">sql/features.sql</span> to create the BigQuery view and the same <span class="chip">config/slo.yaml</span> to create the SLOs, so the warehouse, the trainer and the monitoring can't drift apart. Unit tests run it with Pulumi's mocks in CI; it isn't deployed to a live project.</p>
       <div class="flow">
         <div class="card"><b>BigQuery</b>orders, partitioned by day and clustered by zone; the training-features view</div>
@@ -321,10 +355,10 @@ function infra() {
       </div>
     </div>
     <div class="card">
-      <h3>${demo.infra.length} resources in the stack</h3>
-      <table><thead><tr><th>Type</th><th>Resources</th></tr></thead><tbody>
+      <h2>${demo.infra.length} resources in the stack</h2>
+      <div class="scroll" tabindex="0"><table class="stack"><thead><tr><th>Type</th><th>Resources</th></tr></thead><tbody>
       ${[...groups].map(([t, names]) => `<tr><td><span class="chip">${t}</span></td><td class="small">${names.join(", ")}</td></tr>`).join("")}
-      </tbody></table>
+      </tbody></table></div>
       <p class="small muted" style="margin-top:10px">Least privilege: the API's service account has no project roles at all (its model is baked into the image). The trainer can read the dataset, run queries and write to the artifacts bucket, nothing else.</p>
     </div>
   </div>`;

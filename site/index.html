@@ -3,26 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Etaline: delivery-time predictions you can ship</title>
-    <meta name="description" content="An MLflow-tracked, int8-quantized ONNX model behind SLOs, with BigQuery features and GCP infrastructure in Pulumi. Running in your browser." />
+    <title>Etaline: how long will this delivery take?</title>
+    <meta name="description" content="Drag a kitchen and a door on the map and a trained model predicts the delivery time in your browser. Behind it: MLflow, a promotion gate, int8 ONNX, SLOs, BigQuery and Pulumi." />
+    <meta property="og:title" content="Etaline: how long will this delivery take?" />
+    <meta property="og:description" content="Drag a kitchen and a door on the map and a trained model predicts the delivery time in your browser." />
+    <meta property="og:image" content="https://csjony.github.io/etaline/shots/map.png" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <header class="top">
-      <div class="wrap">
-        <div class="brand"><span class="logo">⏱</span> Etaline</div>
-        <p class="tag">Etaline predicts how long a food delivery will take, and shows the system behind it: features in BigQuery, models tracked and gated in MLflow, a small int8 ONNX model served behind uptime and speed targets, and the GCP infrastructure in Pulumi.</p>
-        <p class="note">Portfolio project with a made-up city and made-up orders. The model below is the real champion from the pipeline, running in your browser with onnxruntime-web.</p>
-        <nav class="tabs" role="tablist">
-          <button role="tab" data-tab="predict" aria-selected="true">Predict</button>
-          <button role="tab" data-tab="registry">Model registry</button>
-          <button role="tab" data-tab="quant">Quantization</button>
-          <button role="tab" data-tab="slo">SLOs</button>
-          <button role="tab" data-tab="infra">Infrastructure</button>
-        </nav>
+      <a class="brand" href="./"><img src="/icon.svg" alt="" width="30" height="30" />Etaline</a>
+      <div class="tabs" role="tablist" aria-label="Etaline">
+        <button role="tab" id="t-predict" aria-controls="app" data-tab="predict" aria-selected="true">Delivery map</button>
+        <button role="tab" id="t-registry" aria-controls="app" data-tab="registry" aria-selected="false">Model registry</button>
+        <button role="tab" id="t-quant" aria-controls="app" data-tab="quant" aria-selected="false">Quantization</button>
+        <button role="tab" id="t-slo" aria-controls="app" data-tab="slo" aria-selected="false">SLOs</button>
+        <button role="tab" id="t-infra" aria-controls="app" data-tab="infra" aria-selected="false">Infrastructure</button>
       </div>
+      <a class="source" href="https://github.com/csjony/etaline">Source</a>
     </header>
-    <main class="wrap" id="app"><p class="muted">Loading the model…</p></main>
-    <footer class="wrap muted small">Source and reviewer guide: <a href="https://github.com/csjony/etaline">github.com/csjony/etaline</a></footer>
+    <main><div id="app" role="tabpanel" class="trip" aria-labelledby="t-predict"></div></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

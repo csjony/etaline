@@ -167,12 +167,34 @@ def main() -> None:
         }
         (SRC / "fixture.json").write_text(json.dumps(fixture))
 
+        # The order the page opens on, answered here so it shows before the browser has the model.
+        now = next(p for p in profile if p["zone"] == "Harbour" and p["hour"] == 19)
+        row = {
+            "zone": "Harbour",
+            "distance_km": 2.4,
+            "prep_minutes": 12,
+            "items": 2,
+            "raining": 0,
+            "courier_load": 1.6,
+            "weekend": 0,
+            "hour_of_day": 19.5,
+            "zone_avg_minutes_7d": now["zone_avg_minutes_7d"],
+            "zone_orders_last_hour": now["orders_per_hour"],
+        }
+        opening = np.array([vector(row)], dtype=np.float32)
+        first = {
+            "row": row,
+            "int8": float(onnx_model.predict(sess8, opening)[0]),
+            "fp32": float(onnx_model.predict(onnx_model.session(model_dir / "model.onnx"), opening)[0]),
+        }
+
     demo = {
         "features": FEATURES,
         "zones": ZONES,
         "zone_profile": profile,
         "interval": interval,
         "champion": int(champ.version),
+        "first": first,
         "registry": history,
         "slo": slo_week(ROOT / "config" / "slo.yaml"),
         "infra": infra_resources(),

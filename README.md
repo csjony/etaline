@@ -4,7 +4,7 @@
 
 **Delivery-time predictions you can ship: features in BigQuery, every model tracked and gated in MLflow, an int8-quantized ONNX model served behind SLOs, and the GCP infrastructure in Pulumi.**
 
-<p><a href="https://csjony.github.io/etaline/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20demo-try%20it-1e293b?style=for-the-badge"></a></p>
+<p><a href="https://csjony.github.io/etaline/"><img alt="Open the demo" src="https://img.shields.io/badge/Open%20the%20demo-drag%20the%20pins-17211c?style=for-the-badge"></a></p>
 
 <p><a href="https://github.com/csjony/etaline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/etaline/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/csjony/etaline/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/etaline/actions/workflows/pages.yml/badge.svg"></a><br>
@@ -23,11 +23,11 @@
 
 > Portfolio project, built with AI-assisted engineering. The city, its zones and every order are made up.
 
-![Etaline walkthrough: a prediction with its range, the model registry and gate, quantization numbers, a week of SLO burn, and the Pulumi stack](docs/walkthrough.gif)
+![Etaline demo: a city map with a kitchen and a door to drag, the predicted minutes changing with distance and rain, the model registry with a blocked version, quantization and the Pulumi stack](docs/walkthrough.gif)
 
 "Your order arrives in 25 to 32 minutes" is a promise. Getting it right is the easy half; the hard half is shipping a new model every week without ever making that promise worse, and knowing within minutes when the service behind it stops keeping it. Etaline is that whole loop for a made-up delivery company: point-in-time features in BigQuery, a model tracked and versioned in MLflow, a promotion gate that blocks a worse or badly quantized model, an int8 ONNX model served by FastAPI, SLOs with multi-window burn-rate alerts, and all of it on GCP in one Pulumi program.
 
-The [live demo](https://csjony.github.io/etaline/) runs the current champion, the real int8 ONNX file from the pipeline, in your browser with onnxruntime-web. It also shows the MLflow registry with a challenger the gate blocked, a quantization benchmark you can run, a week of simulated traffic through the SLO alerts, and the stack Pulumi defines.
+The [demo](https://csjony.github.io/etaline/) is a map: drag the kitchen or the door, make it rain, and the current champion, the real int8 ONNX file from the pipeline, answers in your browser with onnxruntime-web and says what would get the order there sooner. The other tabs show the MLflow registry with a challenger the gate blocked, a quantization benchmark you can run, a week of simulated traffic through the SLO alerts, and the stack Pulumi defines.
 
 ## For reviewers
 
