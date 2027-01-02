@@ -42,7 +42,7 @@ def registry(uri: str) -> list[dict[str, Any]]:
     wh = DuckDBWarehouse(generate())
     history = []
     candidates = [
-        ("first model", TrainConfig(hidden=(16,), max_iter=60)),
+        ("first model", TrainConfig(hidden=(8,), max_iter=60)),
         ("wider network", TrainConfig(hidden=(64, 32))),
         ("quick retrain, 6 epochs", TrainConfig(hidden=(64, 32), max_iter=6)),
     ]
@@ -204,6 +204,12 @@ def main() -> None:
     if lt.exists():
         demo["loadtest"] = json.loads(lt.read_text())
     (PUBLIC / "demo.json").write_text(json.dumps(demo))
+    for v in history:
+        failed = [f"{c['name']} {c['value']:.2f}" for c in v["gate"]["checks"] if not c["ok"]]
+        print(
+            f"v{v['version']}: int8 MAE {v['metrics']['int8_mae']}, "
+            + (f"blocked: {failed}" if failed else "passed")
+        )
     print(f"champion v{champ.version}; demo data in {PUBLIC}")
 
 
