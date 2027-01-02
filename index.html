@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Etaline: how long will this delivery take?</title>
+    <meta name="description" content="Drag a kitchen and a door on the map and a trained model predicts the delivery time in your browser. Behind it: MLflow, a promotion gate, int8 ONNX, SLOs, BigQuery and Pulumi." />
+    <meta property="og:title" content="Etaline: how long will this delivery take?" />
+    <meta property="og:description" content="Drag a kitchen and a door on the map and a trained model predicts the delivery time in your browser." />
+    <meta property="og:image" content="https://csjony.github.io/etaline/shots/map.png" />
+    <link rel="icon" href="/etaline/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/etaline/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+    <script type="module" crossorigin src="/etaline/assets/index-DrpUHZxK.js"></script>
+    <link rel="stylesheet" crossorigin href="/etaline/assets/index-D372mwCr.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="/etaline/icon.svg" alt="" width="30" height="30" />Etaline</a>
+      <div class="tabs" role="tablist" aria-label="Etaline">
+        <button role="tab" id="t-predict" aria-controls="app" data-tab="predict" aria-selected="true">Delivery map</button>
+        <button role="tab" id="t-registry" aria-controls="app" data-tab="registry" aria-selected="false">Model registry</button>
+        <button role="tab" id="t-quant" aria-controls="app" data-tab="quant" aria-selected="false">Quantization</button>
+        <button role="tab" id="t-slo" aria-controls="app" data-tab="slo" aria-selected="false">SLOs</button>
+        <button role="tab" id="t-infra" aria-controls="app" data-tab="infra" aria-selected="false">Infrastructure</button>
+      </div>
+      <a class="source" href="https://github.com/csjony/etaline">Source</a>
+    </header>
+    <main><div id="app" role="tabpanel" class="trip" aria-labelledby="t-predict"></div></main>
+  </body>
+</html>
