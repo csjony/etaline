@@ -33,7 +33,7 @@ def export(pipeline: Pipeline, n_features: int, path: Path, metadata: dict[str, 
 
 
 def quantize(fp32: Path, int8: Path) -> Path:
-    # Dynamic quantization: weights stored as int8, activations quantized per batch at run time.
+    # Dynamic quantization: weights stored as int8, activations quantized at run time.
     # The right fit for a small MLP on CPU: no calibration set, smaller file, integer matmuls.
     quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8)
     return int8
@@ -46,9 +46,11 @@ def session(path: Path) -> ort.InferenceSession:
 
 
 def predict(sess: ort.InferenceSession, x: np.ndarray) -> np.ndarray:
+    """One order at a time. The int8 model scales its activations to whatever is in the batch, so in
+    a batch an order's answer would shift with its neighbours, by up to half a minute here."""
     name = sess.get_inputs()[0].name
-    out = sess.run(None, {name: x.astype(np.float32)})[0]
-    return np.asarray(out, dtype=np.float32).reshape(-1)
+    x = x.astype(np.float32)
+    return np.array([np.ravel(sess.run(None, {name: row[None]})[0])[0] for row in x], dtype=np.float32)
 
 
 @dataclass

@@ -10,9 +10,13 @@ export class Model {
   }
 
   async predict(rows: number[][]): Promise<Float32Array> {
-    const width = rows[0]!.length;
-    const x = new ort.Tensor("float32", Float32Array.from(rows.flat()), [rows.length, width]);
-    const out = await this.session.run({ [this.session.inputNames[0]!]: x });
-    return out[this.session.outputNames[0]!]!.data as Float32Array;
+    // One at a time, as the API does: the int8 model's answer shifts with whatever else is in the batch.
+    const out = new Float32Array(rows.length);
+    for (const [i, row] of rows.entries()) {
+      const x = new ort.Tensor("float32", Float32Array.from(row), [1, row.length]);
+      const y = await this.session.run({ [this.session.inputNames[0]!]: x });
+      out[i] = (y[this.session.outputNames[0]!]!.data as Float32Array)[0]!;
+    }
+    return out;
   }
 }

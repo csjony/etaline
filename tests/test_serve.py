@@ -83,6 +83,13 @@ def test_batch(client: TestClient) -> None:
     assert r.status_code == 200 and len(r.json()) == 2
 
 
+def test_an_order_gets_the_same_answer_alone_and_in_a_batch(client: TestClient) -> None:
+    far = {**ORDER, "distance_km": 30, "prep_minutes": 90, "items": 40, "raining": True, "courier_load": 9}
+    alone = client.post("/predict", json=ORDER).json()
+    together = client.post("/predict/batch", json={"orders": [far, ORDER, far]}).json()
+    assert together[1] == alone
+
+
 def test_metrics_feed_the_slis(client: TestClient) -> None:
     client.post("/predict", json=ORDER)
     text = client.get("/metrics").text

@@ -37,7 +37,7 @@ The [demo](https://csjony.github.io/etaline/) is a map: drag the kitchen or the 
 - **MLflow as the system of record.** Every training run logs parameters, metrics, the ONNX files and the zone profile; the model is registered with a `challenger` alias, and only the gate moves `champion`, which is what gets served.
 - **A weekly job that remembers last week.** [`etaline cycle`](src/etaline/cycle.py) starts on an empty disk in Cloud Run, so the registry, every run and the published champion live in a mounted bucket. The running API notices a new champion, makes it answer a test order, and switches without a deploy; a damaged one is counted in the metrics and never takes over.
 - **A promotion gate, not a vibe check.** [`config/gate.yaml`](config/gate.yaml): absolute bars (error, beating the rule of thumb, honest ranges), a no-regression check in which the champion and the challenger predict the same orders, and a limit on what int8 quantization may cost. The demo's registry shows v3 blocked for being about 10% worse.
-- **Quantization measured, not assumed.** Export to ONNX with standard ops, dynamic int8 quantization, then size, accuracy and latency compared on held-out data. The README says plainly where int8 doesn't help (single requests on a model this small).
+- **Quantization measured, not assumed.** Export to ONNX with standard ops, dynamic int8 quantization, then size, accuracy and latency compared on held-out data. Every order is predicted on its own: an int8 model scales its activations to the batch, and a batch used to shift an order's answer with its neighbours. The README says plainly where int8 doesn't help (single requests on a model this small).
 - **SLOs from one file.** [`config/slo.yaml`](config/slo.yaml) generates Prometheus recording and alert rules (`promtool` runs them in CI against an outage where every request fails, and against no instance at all), the Cloud Monitoring SLOs and burn-rate policies in Pulumi, and the load test's pass/fail bar. The alert maths is unit tested: a 30-minute outage pages within minutes and clears soon after; a slow leak opens a ticket, not a page.
 - **Infrastructure as reviewed code.** [`infra/etaline_infra.py`](infra/etaline_infra.py): BigQuery (partitioned, clustered), a private versioned bucket for the registry and models, Artifact Registry, Cloud Run scaled to zero, a weekly retraining job on Cloud Scheduler, monitoring with an alert when that job fails, and service accounts with only the roles they use. Tested with Pulumi's mocks.
 
@@ -54,7 +54,7 @@ The [demo](https://csjony.github.io/etaline/) is a map: drag the kitchen or the 
 | [`src/etaline/slo.py`](src/etaline/slo.py) | Error budgets, burn rates and generated Prometheus rules |
 | [`infra/etaline_infra.py`](infra/etaline_infra.py) | The GCP stack in Pulumi, including Cloud Monitoring SLOs and alert policies |
 
-**Tests:** 42 in all. 31 Python tests cover the features SQL, training, the gate, two weeks of retraining, the API (including a new champion, a damaged one, and none yet) and the SLO maths; 9 run the Pulumi program with mocks; 2 check that the browser builds the same feature vectors and gets the same predictions as Python. CI also runs the pipeline end to end, load-tests the API against the SLOs, runs the weekly job twice in the built image with an API reading its bucket, and checks the locked packages for known holes.
+**Tests:** 43 in all. 32 Python tests cover the features SQL, training, the gate, two weeks of retraining, the API (including a new champion, a damaged one, and none yet) and the SLO maths; 9 run the Pulumi program with mocks; 2 check that the browser builds the same feature vectors and gets the same predictions as Python. CI also runs the pipeline end to end, load-tests the API against the SLOs, runs the weekly job twice in the built image with an API reading its bucket, and checks the locked packages for known holes.
 
 ## How it fits together
 
@@ -76,10 +76,10 @@ On the most recent 15% of 42,000 made-up orders, which the model never trained o
 
 | | |
 | --- | --- |
-| Mean error | 1.87 minutes, against 6.24 for "the zone's 7-day average" |
+| Mean error | 1.91 minutes, against 6.24 for "the zone's 7-day average" |
 | Within 5 minutes | 95% of orders |
 | Range shown (p10 to p90 of validation errors) | holds 77% of orders, aiming for 80% |
-| int8 vs fp32 | 7.4 KB vs 14.5 KB, accuracy unchanged (−0.2%) |
+| int8 vs fp32 | 7.4 KB vs 14.5 KB, accuracy unchanged (within 0.5%) |
 | API under load in CI | p99 well under 100 ms, 0 failures (see the demo's SLO tab for the latest run) |
 
 ## Run it

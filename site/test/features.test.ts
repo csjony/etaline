@@ -17,8 +17,9 @@ describe("the browser model matches Python", () => {
   it("gets the same predictions from the int8 model in onnxruntime-web", async () => {
     ort.env.wasm.numThreads = 1;
     const s = await ort.InferenceSession.create(readFileSync("public/model.int8.onnx"));
-    const x = new ort.Tensor("float32", Float32Array.from(fixture.vectors.flat()), [fixture.vectors.length, 18]);
-    const y = (await s.run({ X: x })).variable!.data as Float32Array;
-    y.forEach((v, i) => expect(v).toBeCloseTo(fixture.int8[i]!, 3));
+    for (const [i, row] of fixture.vectors.entries()) {
+      const y = (await s.run({ X: new ort.Tensor("float32", Float32Array.from(row), [1, row.length]) })).variable!.data as Float32Array;
+      expect(y[0]).toBeCloseTo(fixture.int8[i]!, 3);
+    }
   });
 });
