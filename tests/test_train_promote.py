@@ -48,7 +48,7 @@ def test_gate_promotes_then_blocks_a_regression(trained: dict[str, Any], tmp_pat
     assert first["passed"] and first["promoted"]
 
     champ = trained["metrics"]
-    worse = {**champ, "test_mae": champ["test_mae"] * 1.10}
+    worse = {**champ, "int8_mae": champ["int8_mae"] * 1.10}
     result = checks(worse, champ, yaml.safe_load(gate.read_text()))
     failed = [c.name for c in result if not c.ok]
     assert failed == ["no regression vs champion"]

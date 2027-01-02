@@ -1,0 +1,9 @@
+.git
+**/node_modules
+site
+data
+models
+mlruns
+*.db
+**/__pycache__
+.venv

@@ -1,0 +1,38 @@
+# promtool runs the generated rules against a total outage: every request fails, so there is no
+# success series at all. The page must fire. Then the process is gone, and that must page too.
+rule_files: [../rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'etaline_requests_total{route="/predict",code="5xx"}'
+        values: "0+60x30"
+      - series: etaline_model_info{version="etaline-eta/1"}
+        values: "1+0x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: etaline-api-availability-burn-1h
+        exp_alerts:
+          - exp_labels: {severity: page, service: etaline-api, slo: availability}
+            exp_annotations:
+              summary: "etaline-api availability: error budget burning 14.4x too fast"
+              description: "Over 1h (and still over the last 5m) the availability SLO (99.5%) is burning at more than 14.4x. At this pace 2% of the 28-day budget is gone in 1h."
+      - eval_time: 15m
+        alertname: etaline-api-down
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'etaline_requests_total{route="/predict",code="2xx"}'
+        values: "0+60x30"
+      - series: etaline_model_info{version="etaline-eta/1"}
+        values: "1+0x10 stale"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: etaline-api-availability-burn-1h
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: etaline-api-down
+        exp_alerts:
+          - exp_labels: {severity: page, service: etaline-api}
+            exp_annotations:
+              summary: "etaline-api: no instance has reported for five minutes"

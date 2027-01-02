@@ -1,4 +1,4 @@
-"""Command line: etaline generate | train | promote | pull | serve | slo | loadtest."""
+"""Command line: etaline generate | train | promote | pull | cycle | serve | slo | loadtest."""
 
 from __future__ import annotations
 
@@ -56,8 +56,14 @@ def main(argv: list[str] | None = None) -> None:
     pl.add_argument("--out", default="models/current")
     pl.add_argument("--tracking-uri", default=DEFAULT_TRACKING)
 
+    cy = sub.add_parser("cycle", help="the weekly job: train, gate and publish, keeping the registry")
+    cy.add_argument("--state", required=True, help="folder that outlives the job (a mounted bucket)")
+    cy.add_argument("--orders", default="data/orders.parquet")
+    cy.add_argument("--bigquery", help="PROJECT.DATASET to read features from BigQuery instead")
+    cy.add_argument("--gate", default="config/gate.yaml")
+
     s = sub.add_parser("serve", help="run the prediction API")
-    s.add_argument("--model-dir", default="models/current")
+    s.add_argument("--model-dir", help="default: $ETALINE_MODEL_DIR, then models/current")
     s.add_argument("--port", type=int, default=8080)
 
     so = sub.add_parser("slo", help="SLO tooling")
@@ -117,18 +123,42 @@ def main(argv: list[str] | None = None) -> None:
         mlflow.set_registry_uri(args.tracking_uri)
         mv = MlflowClient().get_model_version_by_alias(MODEL_NAME, args.alias)
         out = Path(args.out)
-        shutil.rmtree(out, ignore_errors=True)
+        # Replaces what's there, so it must be a model this command put there and not someone's folder.
+        if out.exists() and any(out.iterdir()) and not (out / "model.int8.onnx").exists():
+            raise SystemExit(f"{out} has files in it that aren't a model; choose an empty folder")
+        if out.exists():
+            shutil.rmtree(out)
         tmp = Path(mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path="model"))
         shutil.copytree(tmp, out)
         (out / "VERSION").write_text(f"{MODEL_NAME}/{mv.version}\n")
         print(f"{MODEL_NAME} version {mv.version} ({args.alias}) -> {out}")
+
+    elif args.cmd == "cycle":
+        from .cycle import cycle
+
+        done = cycle(_warehouse(args), Path(args.state), Path(args.gate))
+        # A blocked model is the gate doing its job, not a failed run: a retry would only train again.
+        ok = done["gate"]["passed"]
+        failed = [c["name"] for c in done["gate"]["checks"] if not c["ok"]]
+        print(
+            json.dumps(
+                {
+                    "severity": "NOTICE" if ok else "WARNING",
+                    "message": f"version {done['version']} " + ("is the champion" if ok else "was blocked"),
+                    "failed_checks": failed,
+                    "serving": done["serving"],
+                }
+            )
+        )
 
     elif args.cmd == "serve":
         import uvicorn
 
         from .serve import create_app
 
-        uvicorn.run(create_app(Path(args.model_dir)), host="0.0.0.0", port=args.port)
+        uvicorn.run(
+            create_app(Path(args.model_dir) if args.model_dir else None), host="0.0.0.0", port=args.port
+        )
 
     elif args.cmd == "slo":
         from .slo import load, prometheus_rules

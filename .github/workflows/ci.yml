@@ -2,6 +2,7 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+permissions: { contents: read }
 
 jobs:
   test:
@@ -10,7 +11,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip }
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
+      - name: No known security holes in what the image installs
+        run: pip-audit --require-hashes --disable-pip -r requirements.lock
       - run: ruff check . && ruff format --check .
       - run: mypy
       - name: Tests (features SQL, training, gate, API, SLO math, Pulumi program with mocks)
@@ -23,7 +26,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip }
-      - run: pip install -e .
+      - run: pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
       - name: Train a challenger (BigQuery SQL run locally on DuckDB), quantize, register in MLflow
         run: etaline generate && etaline train
       - name: Promotion gate
@@ -58,8 +61,18 @@ jobs:
           curl -fs -X POST localhost:8080/predict -H 'content-type: application/json' \
             -d '{"zone":"Harbour","distance_km":2.4,"prep_minutes":12,"items":2,"courier_load":1.5}' | tee out.json
           grep -q range_minutes out.json
+      - name: A week of retraining in the same image, and the running API switches to it
+        run: |
+          mkdir -p state orders && sudo chown 10001 state orders
+          docker run --rm -v "$PWD/orders:/orders" etaline etaline generate --out /orders/orders.parquet
+          docker run --rm -v "$PWD/orders:/orders" -v "$PWD/state:/state" etaline etaline cycle --state /state --orders /orders/orders.parquet
+          docker run --rm -v "$PWD/orders:/orders" -v "$PWD/state:/state" etaline etaline cycle --state /state --orders /orders/orders.parquet | tee second.json
+          grep -q '"version 2 ' second.json   # it remembered the first
+          docker run -d -p 8081:8080 --name live -v "$PWD/state:/state:ro" -e ETALINE_MODEL_DIR=/state/models -e ETALINE_FALLBACK_DIR=/model etaline
+          for i in $(seq 30); do curl -fs localhost:8081/readyz && break; sleep 1; done
+          curl -fs localhost:8081/readyz | grep -q "etaline-eta/$(cut -c2- state/models/CHAMPION)"
       - if: failure()
-        run: docker logs api
+        run: docker logs api; docker logs live
 
   rules:
     name: prometheus rules
@@ -68,7 +81,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip }
-      - run: pip install -e .
+      - run: pip install --require-hashes -r requirements.lock && pip install --no-deps -e .
       - run: etaline slo rules --out rules.yaml
       - name: promtool accepts the generated rules
         run: docker run --rm -v "$PWD:/w" --entrypoint promtool prom/prometheus:v3.5.0 check rules /w/rules.yaml
+      - name: They fire when every request fails, and when nobody is left to answer
+        run: docker run --rm -v "$PWD:/w" --entrypoint promtool prom/prometheus:v3.5.0 test rules /w/tests/outage.test.yaml

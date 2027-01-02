@@ -3,19 +3,24 @@
 WITH recent AS (
   SELECT *
   FROM `{dataset}.orders`
-  WHERE created_at >= TIMESTAMP_SUB((SELECT MAX(created_at) FROM `{dataset}.orders`), INTERVAL 7 DAY)
+  WHERE created_at > TIMESTAMP_SUB((SELECT MAX(created_at) FROM `{dataset}.orders`), INTERVAL 7 DAY)
+),
+zones AS (
+  SELECT zone, ROUND(AVG(delivered_minutes), 2) AS avg_minutes
+  FROM recent
+  GROUP BY zone
 ),
 hourly AS (
-  SELECT zone, EXTRACT(HOUR FROM created_at) AS hour, DATE(created_at) AS day, COUNT(*) AS orders
+  SELECT zone, EXTRACT(HOUR FROM created_at) AS hour, COUNT(*) AS orders
   FROM recent
-  GROUP BY zone, hour, day
+  GROUP BY zone, hour
 )
 SELECT
   h.zone,
   h.hour,
-  ROUND(AVG(h.orders), 2) AS orders_per_hour,
-  ANY_VALUE(z.avg_minutes) AS zone_avg_minutes_7d
+  -- Over all seven days, so an hour that is usually quiet isn't judged by the one night it wasn't.
+  ROUND(h.orders / 7, 2) AS orders_per_hour,
+  z.avg_minutes AS zone_avg_minutes_7d
 FROM hourly AS h
-JOIN (SELECT zone, ROUND(AVG(delivered_minutes), 2) AS avg_minutes FROM recent GROUP BY zone) AS z USING (zone)
-GROUP BY h.zone, h.hour
+JOIN zones AS z ON z.zone = h.zone
 ORDER BY h.zone, h.hour

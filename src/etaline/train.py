@@ -12,6 +12,7 @@ from typing import Any
 import mlflow
 import numpy as np
 import pandas as pd
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import Pipeline
@@ -61,9 +62,32 @@ def metrics(y: np.ndarray, pred: np.ndarray, prefix: str) -> dict[str, float]:
     }
 
 
-def train(wh: Warehouse, cfg: TrainConfig, tracking_uri: str) -> dict[str, Any]:
+def champion_on(
+    client: MlflowClient, x: np.ndarray, y: np.ndarray, tracking_uri: str
+) -> tuple[str, float] | None:
+    """The champion's version and its error on these orders. Its own test score is from other, older
+    weeks, which may simply have been easier; on the same orders the two can be compared."""
+    try:
+        mv = client.get_model_version_by_alias(MODEL_NAME, "champion")
+    except MlflowException:
+        return None
+    path = mlflow.artifacts.download_artifacts(
+        run_id=mv.run_id, artifact_path="model/model.int8.onnx", tracking_uri=tracking_uri
+    )
+    sess = onnx_model.session(Path(path))
+    if json.loads(sess.get_modelmeta().custom_metadata_map["features"]) != FEATURES:
+        return None  # built for other inputs
+    return str(mv.version), float(np.mean(np.abs(onnx_model.predict(sess, x) - y)))
+
+
+def train(
+    wh: Warehouse, cfg: TrainConfig, tracking_uri: str, artifact_root: Path | None = None
+) -> dict[str, Any]:
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_registry_uri(tracking_uri)
+    client = MlflowClient(tracking_uri, tracking_uri)
+    if artifact_root is not None and client.get_experiment_by_name(EXPERIMENT) is None:
+        client.create_experiment(EXPERIMENT, artifact_location=artifact_root.resolve().as_uri())
     mlflow.set_experiment(EXPERIMENT)
 
     feats = wh.query("features").dropna(subset=["zone_avg_minutes_7d"])
@@ -132,6 +156,9 @@ def train(wh: Warehouse, cfg: TrainConfig, tracking_uri: str) -> dict[str, Any]:
             m |= {f"fp32_{k}": v for k, v in b32.to_dict().items()}
             m |= {f"int8_{k}": v for k, v in b8.to_dict().items()}
             m["int8_mae_increase_pct"] = 100 * (b8.mae - b32.mae) / b32.mae
+            if champion := champion_on(client, x_te, y_te, tracking_uri):
+                mlflow.set_tag("compared_with_version", champion[0])
+                m["champion_int8_mae"] = champion[1]
             profile.to_json(d / "zone_profile.json", orient="records", indent=1)
             (d / "features.json").write_text(json.dumps(FEATURES, indent=1))
             mlflow.log_artifacts(str(d), artifact_path="model")
@@ -143,7 +170,6 @@ def train(wh: Warehouse, cfg: TrainConfig, tracking_uri: str) -> dict[str, Any]:
             skops_trusted_types=["sklearn.neural_network._stochastic_optimizers.AdamOptimizer"],
         )
 
-        client = MlflowClient()
         client.create_registered_model(MODEL_NAME) if not client.search_registered_models(
             f"name='{MODEL_NAME}'"
         ) else None

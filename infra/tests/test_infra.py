@@ -14,9 +14,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra"))
 
 
+MEMBERS: list[dict[str, Any]] = []
+
+
 class Mocks(pulumi.runtime.Mocks):
     def new_resource(self, args: pulumi.runtime.MockResourceArgs) -> tuple[str, dict[str, Any]]:
         out = dict(args.inputs)
+        if "role" in args.inputs and "member" in args.inputs:
+            MEMBERS.append(out)
         if args.typ == "gcp:serviceaccount/account:Account":
             out["email"] = f"{args.inputs['accountId']}@demo.iam.gserviceaccount.com"
         if args.typ == "gcp:monitoring/slo:Slo":
@@ -136,10 +141,50 @@ def test_every_slo_has_multiwindow_burn_rate_alerts() -> pulumi.Output[Any]:
     return pulumi.Output.all(alerts[0].combiner, alerts[0].conditions).apply(check)
 
 
-def test_api_service_account_has_no_project_roles() -> None:
-    # Only the trainer gets project or data roles; checked from the program's own source.
-    src = (ROOT / "infra" / "etaline_infra.py").read_text()
-    assert "api_sa.email.apply" not in src
+@pulumi.runtime.test
+def test_the_trainer_keeps_its_registry_and_the_api_reads_it() -> pulumi.Output[Any]:
+    def check(args: list[Any]) -> None:
+        bucket, job, api = args
+        job = job["template"]
+        assert job["volumes"][0]["gcs"]["bucket"] == bucket
+        assert not job["volumes"][0]["gcs"].get("read_only")
+        box = job["containers"][0]
+        assert box["commands"] + box["args"] == [
+            "etaline", "cycle", "--bigquery", "etaline-demo-project.etaline", "--state", "/state",
+        ]  # fmt: skip
+        assert box["volume_mounts"][0]["mount_path"] == "/state"
+
+        assert api["volumes"][0]["gcs"] == {"bucket": bucket, "read_only": True}
+        env = {e["name"]: e["value"] for e in api["containers"][0]["envs"]}
+        assert env == {"ETALINE_MODEL_DIR": "/state/models", "ETALINE_FALLBACK_DIR": "/model"}
+
+    return pulumi.Output.all(RES["artifacts"].name, RES["trainer"].template, RES["api"].template).apply(check)
+
+
+def test_the_image_has_what_the_job_runs() -> None:
+    from etaline.cli import main
+
+    with pytest.raises(SystemExit) as e:
+        main(["cycle", "--help"])
+    assert e.value.code == 0
+    docker = (ROOT / "Dockerfile").read_text()
+    assert f"useradd -r -u {etaline_infra.APP_UID} app" in docker  # the mount is owned by this user
+    assert "google-cloud-bigquery==" in (ROOT / "requirements.lock").read_text()
+
+
+@pulumi.runtime.test
+def test_roles_are_the_ones_each_account_uses() -> pulumi.Output[Any]:
+    def check(_: Any) -> None:
+        roles = {(m["member"].split(":")[1].split("@")[0], m["role"]) for m in MEMBERS if "@" in m["member"]}
+        assert roles == {
+            ("etaline-api", "roles/storage.objectViewer"),
+            ("etaline-trainer", "roles/storage.objectAdmin"),
+            ("etaline-trainer", "roles/bigquery.dataViewer"),
+            ("etaline-trainer", "roles/bigquery.jobUser"),
+            ("etaline-scheduler", "roles/run.invoker"),
+        }
+
+    return RES["api"].uri.apply(check)
 
 
 if __name__ == "__main__":  # pragma: no cover

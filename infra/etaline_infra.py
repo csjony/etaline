@@ -2,11 +2,15 @@
 
 - BigQuery: the orders table (partitioned by day, clustered by zone) and the training-features view,
   built from the same sql/features.sql the trainer and tests run.
-- Cloud Storage: MLflow artifacts (models, ONNX files, reports), versioned, with old versions expiring.
-- Artifact Registry + Cloud Run: the prediction API, scaled to zero when idle.
-- Cloud Run job + Cloud Scheduler: weekly retraining that registers a challenger and runs the gate.
-- Cloud Monitoring: the SLOs from config/slo.yaml and multi-window burn-rate alerts for each.
-- Two service accounts with only the roles they use.
+- Cloud Storage: the MLflow registry, every run's files and the champion the API serves, versioned,
+  with old versions expiring.
+- Artifact Registry + Cloud Run: the prediction API, scaled to zero when idle. It reads the
+  champion from the bucket and picks up a new one without a deploy.
+- Cloud Run job + Cloud Scheduler: weekly retraining that registers a challenger, runs the
+  gate and publishes the champion.
+- Cloud Monitoring: the SLOs from config/slo.yaml and multi-window burn-rate alerts for each,
+  and an alert when the retraining job itself fails.
+- Three service accounts with only the roles they use.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import pulumi_gcp as gcp
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_UID = "10001"  # the image's user; a mounted bucket belongs to root unless told otherwise
 UNITS = {"m": 60, "h": 3600, "d": 86400}
 
 
@@ -27,7 +32,9 @@ def _seconds(w: str) -> int:
     return int(w[:-1]) * UNITS[w[-1]]
 
 
-def _bigquery(project: str, location: str, labels: dict[str, str]) -> dict[str, Any]:
+def _bigquery(
+    project: str, location: str, labels: dict[str, str], after_apis: pulumi.ResourceOptions
+) -> dict[str, Any]:
     ds = gcp.bigquery.Dataset(
         "etaline",
         dataset_id="etaline",
@@ -35,6 +42,7 @@ def _bigquery(project: str, location: str, labels: dict[str, str]) -> dict[str, 
         description="Delivery orders and the features Etaline trains on",
         labels=labels,
         delete_contents_on_destroy=False,
+        opts=after_apis,
     )
     schema = [
         {"name": "order_id", "type": "STRING", "mode": "REQUIRED"},
@@ -178,6 +186,8 @@ def stack() -> dict[str, Any]:
     apis = [
         gcp.projects.Service(f"api-{name.split('.')[0]}", service=name, disable_on_destroy=False)
         for name in (
+            "iam.googleapis.com",
+            "storage.googleapis.com",
             "run.googleapis.com",
             "artifactregistry.googleapis.com",
             "bigquery.googleapis.com",
@@ -187,7 +197,7 @@ def stack() -> dict[str, Any]:
     ]
     after_apis = pulumi.ResourceOptions(depends_on=apis)
 
-    bq = _bigquery(project, bq_location, labels)
+    bq = _bigquery(project, bq_location, labels, after_apis)
 
     artifacts = gcp.storage.Bucket(
         "mlflow-artifacts",
@@ -210,11 +220,19 @@ def stack() -> dict[str, Any]:
         opts=after_apis,
     )
 
-    api_sa = gcp.serviceaccount.Account("api-sa", account_id="etaline-api", display_name="Etaline API")
-    trainer_sa = gcp.serviceaccount.Account(
-        "trainer-sa", account_id="etaline-trainer", display_name="Etaline trainer"
+    api_sa = gcp.serviceaccount.Account(
+        "api-sa", account_id="etaline-api", display_name="Etaline API", opts=after_apis
     )
-    # The API reads its model from the image and needs no project roles at all.
+    trainer_sa = gcp.serviceaccount.Account(
+        "trainer-sa", account_id="etaline-trainer", display_name="Etaline trainer", opts=after_apis
+    )
+    # The API may read the champion's bucket, and has no project roles at all.
+    gcp.storage.BucketIAMMember(
+        "api-reads-champion",
+        bucket=artifacts.name,
+        role="roles/storage.objectViewer",
+        member=api_sa.email.apply(lambda e: f"serviceAccount:{e}"),
+    )
     # The trainer reads features, writes runs and artifacts, and nothing else.
     gcp.bigquery.DatasetIamMember(
         "trainer-reads-features",
@@ -249,10 +267,18 @@ def stack() -> dict[str, Any]:
             "service_account": api_sa.email,
             "scaling": {"min_instance_count": 0, "max_instance_count": 3},  # free tier friendly
             "max_instance_request_concurrency": 40,
+            "execution_environment": "EXECUTION_ENVIRONMENT_GEN2",  # what mounting a bucket needs
+            "volumes": [{"name": "state", "gcs": {"bucket": artifacts.name, "read_only": True}}],
             "containers": [
                 {
                     "image": image,
                     "ports": {"container_port": 8080},
+                    "volume_mounts": [{"name": "state", "mount_path": "/state"}],
+                    # Until the first retraining has published one, the champion built into the image.
+                    "envs": [
+                        {"name": "ETALINE_MODEL_DIR", "value": "/state/models"},
+                        {"name": "ETALINE_FALLBACK_DIR", "value": "/model"},
+                    ],
                     "resources": {"limits": {"cpu": "1", "memory": "512Mi"}, "cpu_idle": True},
                     "startup_probe": {
                         "http_get": {"path": "/readyz"},
@@ -280,26 +306,29 @@ def stack() -> dict[str, Any]:
             "template": {
                 "service_account": trainer_sa.email,
                 "max_retries": 1,
+                "execution_environment": "EXECUTION_ENVIRONMENT_GEN2",
                 "timeout": "1800s",
+                "volumes": [
+                    {
+                        "name": "state",
+                        "gcs": {
+                            "bucket": artifacts.name,
+                            "mount_options": [f"uid={APP_UID}", f"gid={APP_UID}"],
+                        },
+                    }
+                ],
                 "containers": [
                     {
                         "image": image,
-                        "commands": ["sh", "-c"],
+                        "commands": ["etaline"],
                         "args": [
-                            pulumi.Output.concat(
-                                "etaline train --bigquery ",
-                                project,
-                                ".",
-                                bq["dataset"].dataset_id,
-                                " && etaline promote",
-                            )
+                            "cycle",
+                            "--bigquery",
+                            pulumi.Output.concat(project, ".", bq["dataset"].dataset_id),
+                            "--state",
+                            "/state",
                         ],
-                        "envs": [
-                            {
-                                "name": "MLFLOW_ARTIFACTS_DESTINATION",
-                                "value": artifacts.name.apply(lambda b: f"gs://{b}/mlflow"),
-                            }
-                        ],
+                        "volume_mounts": [{"name": "state", "mount_path": "/state"}],
                         "resources": {"limits": {"cpu": "2", "memory": "2Gi"}},
                     }
                 ],
@@ -307,7 +336,7 @@ def stack() -> dict[str, Any]:
         },
         opts=after_apis,
     )
-    scheduler_sa = gcp.serviceaccount.Account("scheduler-sa", account_id="etaline-scheduler")
+    scheduler_sa = gcp.serviceaccount.Account("scheduler-sa", account_id="etaline-scheduler", opts=after_apis)
     gcp.cloudrunv2.JobIamMember(
         "scheduler-runs-trainer",
         name=trainer.name,
@@ -339,6 +368,33 @@ def stack() -> dict[str, Any]:
             "oncall", type="email", labels={"email_address": email}, display_name="Etaline on-call"
         )
         channels.append(ch.name)
+    # A retraining that stops working is silent otherwise: the API goes on with last month's model.
+    gcp.monitoring.AlertPolicy(
+        "retrain-failed",
+        display_name="etaline-train: the weekly retraining failed",
+        combiner="OR",
+        conditions=[
+            {
+                "display_name": "a failed execution",
+                "condition_threshold": {
+                    "filter": pulumi.Output.concat(
+                        'metric.type="run.googleapis.com/job/completed_execution_count"',
+                        ' AND resource.type="cloud_run_job" AND resource.labels.job_name="',
+                        trainer.name,
+                        '" AND metric.labels.result="failed"',
+                    ),
+                    "comparison": "COMPARISON_GT",
+                    "threshold_value": 0,
+                    "duration": "0s",
+                    "aggregations": [{"alignment_period": "3600s", "per_series_aligner": "ALIGN_SUM"}],
+                },
+            }
+        ],
+        notification_channels=channels,
+        severity="WARNING",
+        user_labels={"severity": "ticket"},
+        opts=after_apis,
+    )
     mon = _slos("etaline-api", spec, api.name, channels)
 
     pulumi.export("api_url", api.uri)

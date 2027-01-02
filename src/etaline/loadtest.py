@@ -48,7 +48,7 @@ async def run(url: str, n: int = 2000, concurrency: int = 8, threshold_s: float 
                 t0 = time.perf_counter()
                 try:
                     r = await client.post("/predict", json=body)
-                    if r.status_code >= 500:
+                    if r.status_code != 200:  # every request is valid, so a 4xx is a failure too
                         failures += 1
                 except httpx.HTTPError:
                     failures += 1

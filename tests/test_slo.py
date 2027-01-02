@@ -52,7 +52,7 @@ def test_slow_leak_opens_a_ticket_not_a_page() -> None:
 
 def test_prometheus_rules() -> None:
     rules = prometheus_rules(SPEC)
-    assert len(rules["groups"]) == 2
+    assert len(rules["groups"]) == 3
     avail = rules["groups"][0]["rules"]
     records = [r for r in avail if "record" in r]
     alerts = [r for r in avail if "alert" in r]
@@ -61,3 +61,7 @@ def test_prometheus_rules() -> None:
     record = "slo:etaline_api_availability:error_ratio"
     assert alerts[0]["expr"] == f"{record}_rate1h > 0.072 and {record}_rate5m > 0.072"
     assert "[1h]" in records[2]["expr"] and "{w}" not in records[2]["expr"]
+    # Built on what failed: with no success at all the ratio is 1, not missing.
+    assert 'code="5xx"' in records[0]["expr"] and "or vector(0)" in records[0]["expr"]
+    down = rules["groups"][2]["rules"][0]
+    assert down["expr"] == "absent(etaline_model_info)" and down["labels"]["severity"] == "page"

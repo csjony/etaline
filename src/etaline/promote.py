@@ -65,25 +65,28 @@ def checks(ch: dict[str, float], champ: dict[str, float] | None, gate: dict[str,
         ),
     ]
     if champ is not None:
-        worse = 100 * (ch["test_mae"] / champ["test_mae"] - 1)
+        # Both as they are served (int8), and on the same orders when training measured the champion too.
+        before = ch.get("champion_int8_mae", champ["int8_mae"])
+        worse = 100 * (ch["int8_mae"] / before - 1)
         out.append(
             Check(
                 "no regression vs champion",
                 worse,
                 r["test_mae_max_regression_pct"],
                 worse <= r["test_mae_max_regression_pct"],
-                f"% vs champion MAE {champ['test_mae']:.3f}",
+                f"% vs champion MAE {before:.3f} on the same orders",
             )
         )
     return out
 
 
-def _metrics(client: MlflowClient, alias: str) -> tuple[Any, dict[str, float]] | None:
+def _metrics(client: MlflowClient, alias: str) -> tuple[Any, dict[str, float], dict[str, str]] | None:
     try:
         mv = client.get_model_version_by_alias(MODEL_NAME, alias)
     except MlflowException:
         return None
-    return mv, client.get_run(str(mv.run_id)).data.metrics
+    run = client.get_run(str(mv.run_id))
+    return mv, dict(run.data.metrics), dict(run.data.tags)
 
 
 def promote(tracking_uri: str, gate_path: Path, dry_run: bool = False) -> dict[str, Any]:
@@ -93,8 +96,10 @@ def promote(tracking_uri: str, gate_path: Path, dry_run: bool = False) -> dict[s
     got = _metrics(client, "challenger")
     if got is None:
         raise SystemExit("no challenger registered; run `etaline train` first")
-    ch_mv, ch = got
+    ch_mv, ch, tags = got
     champ = _metrics(client, "champion")
+    if champ is None or tags.get("compared_with_version") != str(champ[0].version):
+        ch.pop("champion_int8_mae", None)  # measured against a champion that has since been replaced
     gate = yaml.safe_load(gate_path.read_text())
     result = checks(ch, champ[1] if champ else None, gate)
     passed = all(c.ok for c in result)

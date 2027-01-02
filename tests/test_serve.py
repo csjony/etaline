@@ -62,6 +62,22 @@ def test_rejects_bad_input(client: TestClient) -> None:
     assert client.post("/predict", json={**ORDER, "distance_km": -1}).status_code == 422
 
 
+def test_a_time_without_a_zone_is_refused(client: TestClient) -> None:
+    # 19:30 where? The dinner rush moves with the answer.
+    assert client.post("/predict", json={**ORDER, "placed_at": "2026-11-03T19:30:00"}).status_code == 422
+    a = client.post("/predict", json=ORDER).json()
+    b = client.post("/predict", json={**ORDER, "placed_at": "2026-11-04T01:30:00+06:00"}).json()
+    assert a["minutes"] == b["minutes"]
+
+
+def test_made_up_addresses_add_one_series(client: TestClient) -> None:
+    for i in range(20):
+        client.get(f"/wp-admin/{i}")
+    text = client.get("/metrics").text
+    assert "wp-admin" not in text
+    assert 'etaline_requests_total{code="4xx",route="other"}' in text
+
+
 def test_batch(client: TestClient) -> None:
     r = client.post("/predict/batch", json={"orders": [ORDER, {**ORDER, "zone": "Airport Park"}]})
     assert r.status_code == 200 and len(r.json()) == 2

@@ -32,8 +32,9 @@ class Alert:
 class SLO:
     name: str
     objective: float
-    good: str
     total: str
+    good: str = ""  # one of the two: what went right, or what went wrong
+    bad: str = ""
     description: str = ""
     threshold_seconds: float | None = None
 
@@ -48,6 +49,13 @@ class Spec:
     window_days: int
     slos: list[SLO]
     alerts: list[Alert]
+    alive: str = ""
+
+    def error_ratio(self, slo: SLO, window: str) -> str:
+        total = slo.total.replace("{w}", window)
+        if slo.bad:
+            return f"({slo.bad.replace('{w}', window)} or vector(0)) / ({total})"
+        return f"1 - ({slo.good.replace('{w}', window)}) / ({total})"
 
 
 def load(path: Path) -> Spec:
@@ -57,6 +65,7 @@ def load(path: Path) -> Spec:
         window_days=int(raw["window_days"]),
         slos=[SLO(**s) for s in raw["slos"]],
         alerts=[Alert(**a) for a in raw["alerts"]],
+        alive=raw.get("alive", ""),
     )
 
 
@@ -98,7 +107,7 @@ def prometheus_rules(spec: Spec) -> dict[str, Any]:
         rules: list[dict[str, Any]] = [
             {
                 "record": f"{record}_rate{w}",
-                "expr": f"1 - ({s.good.replace('{w}', w)}) / ({s.total.replace('{w}', w)})",
+                "expr": spec.error_ratio(s, w),
                 "labels": {"service": spec.service, "slo": s.name},
             }
             for w in windows
@@ -123,4 +132,13 @@ def prometheus_rules(spec: Spec) -> dict[str, Any]:
                 }
             )
         groups.append({"name": f"slo-{spec.service}-{s.name}", "rules": rules})
+    if spec.alive:
+        down = {
+            "alert": f"{spec.service}-down",
+            "expr": f"absent({spec.alive})",
+            "for": "5m",
+            "labels": {"severity": "page", "service": spec.service},
+            "annotations": {"summary": f"{spec.service}: no instance has reported for five minutes"},
+        }
+        groups.append({"name": f"alive-{spec.service}", "rules": [down]})
     return {"groups": groups}

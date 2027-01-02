@@ -14,6 +14,9 @@ from skl2onnx import to_onnx
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+# The runtime reports usage to its maker by default; a prediction service has no reason to.
+ort.disable_telemetry_events()
+
 
 def export(pipeline: Pipeline, n_features: int, path: Path, metadata: dict[str, str]) -> Path:
     sample = np.zeros((1, n_features), dtype=np.float32)
